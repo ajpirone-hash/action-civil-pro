@@ -4,8 +4,8 @@ const { _electron: electron } = require('playwright');
 const fs = require('fs'), os = require('os'), path = require('path');
 (async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-'));
-  const shots = process.env.SHOTS || dataDir;
-  const launch = () => electron.launch({ args: ['.', '--no-sandbox'], env: { ...process.env, ACP_DATA_DIR: dataDir, ACP_NO_UPDATES: '1' } });
+  const shots = process.env.SHOTS || dataDir; fs.mkdirSync(shots, { recursive: true });
+  const launch = () => electron.launch({ args: process.platform === 'linux' ? ['.', '--no-sandbox'] : ['.'], env: { ...process.env, ACP_DATA_DIR: dataDir, ACP_NO_UPDATES: '1' } });
   let app = await launch(), page = await app.firstWindow();
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));

@@ -1,11 +1,11 @@
-# Builds the Windows installer on a Windows machine at GitHub and publishes it as a Release.
-# The installed program checks these Releases for updates.
-# Start it by pushing a tag like v1.0.0-trial.2 (the tag must match "version" in package.json).
+# Runs on a Windows machine at GitHub: tests the program on Windows, builds the installer
+# and publishes it as a Release. The installed program checks these Releases for updates.
+# Run it from the Actions tab (or the API); the Release is named after "version" in package.json.
 name: Build Windows installer
 on:
+  workflow_dispatch:
   push:
     tags: ['v*']
-  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -17,6 +17,18 @@ jobs:
         with: { node-version: 22 }
       - run: npm ci
       - run: npm test
+      - name: Smoke test on Windows (starts the real program)
+        run: npm run e2e
+        env:
+          SHOTS: ${{ runner.temp }}/shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows-screenshots, path: '${{ runner.temp }}/shots' }
+      - name: Tag this version if it has no tag yet
+        shell: bash
+        run: |
+          V="v$(node -p "require('./package.json').version")"
+          if ! git ls-remote --exit-code --tags origin "refs/tags/$V" >/dev/null; then git tag "$V" && git push origin "$V"; fi
       - run: npx electron-builder --win --x64 --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
