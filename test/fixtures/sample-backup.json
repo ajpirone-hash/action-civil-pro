@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "exportedAt": "2026-12-04T19:39:42.041Z",
+  "jobs": [
+    {
+      "id": "j1",
+      "sv": "SV-1001",
+      "name": "Parking lot curb repair",
+      "bidStatus": "Estimating",
+      "bidTotal": 48250
+    },
+    {
+      "id": "j2",
+      "sv": "SV-1002",
+      "name": "Dock pad replacement",
+      "bidStatus": "Awarded",
+      "jobNo": "26-118",
+      "bidTotal": 132400.5,
+      "awardDate": "2026-11-02"
+    },
+    {
+      "id": "j3",
+      "sv": "SV-1003",
+      "name": "Bollards at entrance",
+      "bidStatus": "Bid Sent",
+      "bidTotal": 9800,
+      "parentId": null
+    }
+  ],
+  "settings": {},
+  "trash": []
+}

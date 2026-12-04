@@ -1,0 +1,22 @@
+# Builds the Windows installer on a Windows machine at GitHub and publishes it as a Release.
+# The installed program checks these Releases for updates.
+# Start it by pushing a tag like v1.0.0-trial.2 (the tag must match "version" in package.json).
+name: Build Windows installer
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm test
+      - run: npx electron-builder --win --x64 --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
