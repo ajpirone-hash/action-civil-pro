@@ -29,6 +29,12 @@ jobs:
         run: |
           V="v$(node -p "require('./package.json').version")"
           if ! git ls-remote --exit-code --tags origin "refs/tags/$V" >/dev/null; then git tag "$V" && git push origin "$V"; fi
+      - name: Create the Release first (so the installer and its files land in one Release)
+        shell: bash
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+        run: |
+          V="v$(node -p "require('./package.json').version")"
+          gh release view "$V" >/dev/null 2>&1 || gh release create "$V" --verify-tag --title "${V#v}" --notes "Action Civil PRO ${V#v}"
       - run: npx electron-builder --win --x64 --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
