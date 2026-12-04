@@ -10,6 +10,16 @@ contextBridge.exposeInMainWorld('desktop', {
   saveDataNow: data => ipcRenderer.sendSync('db:saveSync', data),
   info: () => ipcRenderer.invoke('app:info'),
   openDataFolder: () => ipcRenderer.invoke('app:openDataFolder'),
+  files: {
+    root: setting => ipcRenderer.invoke('fs:root', setting),
+    ensure: (setting, folder) => ipcRenderer.invoke('fs:ensure', setting, folder),
+    save: (setting, folder, sub, name, bytes) => ipcRenderer.invoke('fs:save', setting, folder, sub, name, bytes),
+    list: (setting, folder) => ipcRenderer.invoke('fs:list', setting, folder),
+    open: (setting, p) => ipcRenderer.invoke('fs:open', setting, p),
+    show: (setting, p) => ipcRenderer.invoke('fs:show', setting, p),
+    openFolder: (setting, folder) => ipcRenderer.invoke('fs:openFolder', setting, folder),
+    pickRoot: () => ipcRenderer.invoke('fs:pickRoot')
+  },
   installUpdate: () => ipcRenderer.invoke('update:install'),
   onUpdateReady: cb => { ipcRenderer.on('update:ready', (_e, v) => cb(v)); }
 });

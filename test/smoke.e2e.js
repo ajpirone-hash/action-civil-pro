@@ -30,6 +30,21 @@ const fs = require('fs'), os = require('os'), path = require('path');
   await page.evaluate(() => openJob('j2')); await page.waitForTimeout(800);
   await page.screenshot({ path: path.join(shots, '4-awarded.png') });
   await page.evaluate(() => closeJob());
+  // civil estimate: a calculator adds takeoff lines, the proposal is saved into the job folder on disk
+  const root = path.join(dataDir, 'Projects');
+  const est = await page.evaluate(async root => {
+    Store.settings.rootFolder = root; const j = Store.get('j1'); openJob('j1'); bidTab = 'bt'; renderDrawer();
+    CIV.calc = 'ceiling'; CIV.vals.ceiling = {L:60, W:50, tile:'2x4', type:'Vinyl-clad', demo:'Yes'}; renderDrawer();
+    document.getElementById('civAdd').click(); await new Promise(r=>setTimeout(r,300));
+    const b = bidBuild(j); await Proposal.make(j); await new Promise(r=>setTimeout(r,500));
+    $('#pick').classList.remove('open');
+    const files = await window.desktop.files.list(root, JobFiles.folder(j));
+    return {lines: j.takeoff.length, tiles: (j.takeoff.find(x=>/Ceiling tile/.test(x.item))||{}).qty, total: b.suggested, files: files.map(f=>f.sub+'/'+f.name)};
+  }, root);
+  console.log('estimate', JSON.stringify(est));
+  if(!(est.tiles === 375 && est.files.some(f=>/^01 Estimating & Proposals\/.*Proposal\.docx$/.test(f)))) errors.push('estimate/proposal check failed');
+  await page.screenshot({ path: path.join(shots, '6-takeoff.png') });
+  await page.evaluate(() => closeJob());
   await page.click('#btnSettings'); await page.waitForTimeout(600);
   await page.screenshot({ path: path.join(shots, '5-settings.png') });
   await app.close();

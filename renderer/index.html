@@ -1507,13 +1507,14 @@ const SEED = [];
 const DEFAULT_SETTINGS = {
   otMultiplier: 1.5,
   insuranceTaxes: 0,         // civil rates are all-in
-  hotelRate: 200,
-  perDiem: 75,
+  hotelRate: 0,
+  perDiem: 0,
   rootFolder: 'Documents/Action Civil Projects',
   // Civil Department defaults. A 20% markup on every part of the cost is the same as 20% on the total cost.
   // Civil labor and supervision are all-in hourly rates, so no insurance, H&W, consumables, tool & truck or inter office are added.
-  recap: { consumablesPerMH: 0, consumablesLump: 0, salesTax: 0, matOP: 20, labOP: 20, subOP: 20, cleanup: 0, toolTruckPerDay: 0, interOffice: 0, escHours: 0, escRate: 0 },
-  civil: { wastePct: 10, markupPct: 20, proposalValidDays: 30, docFont: 'Arial', docFontSize: 11 },
+  // From the company Recap Sheet: 8% sales tax on material and equipment, one O&P % on every part of the bid.
+  recap: { op: 20, salesTax: 8, waste: 10, gasPct: 0 },
+  civil: { proposalValidDays: 30, docFont: 'Arial', docFontSize: 11, signName: '', signTitle: 'Project Manager', signEmail: '', signCell: '', estPrefix: 'GC' },
   laborRates: [
     {cls:'Supervision', st:100, hw:0},
     {cls:'Labor',       st:100, hw:0},
@@ -1560,7 +1561,7 @@ const sameJobRef = (j, ref) => { const k = normKey(ref); return !!k && (normKey(
 function normalizeJob(j){
   const s = (typeof Store!=='undefined' && Store.settings) || DEFAULT_SETTINGS;
   return Object.assign({sv:'', name:'', priority:'Normal', estStatus:'Not Started', startDate:'', sentDate:'', pct:0, notes:'',
-    bidTotal:0, bidStatus:'Estimating', awardDate:'', federal:false, parentId:null, revisions:[], bidBond:{req:'No', pct:20},
+    bidTotal:0, bidStatus:'Estimating', awardDate:'', federal:false, takeoff:[], proposal:null, parentId:null, revisions:[], bidBond:{req:'No', pct:20},
     changeOrders:[], materials:[], materialItems:[], labor:[], travel:[], quotePdfs:[], docFiles:[], completedDate:'',
     quotes:[], subs:[], rentals:[], estLabor:[], estOther:[],
     markup:{}}, j, {markup: Object.assign({}, DEFAULT_SETTINGS.recap, s.recap, j.markup||{})});
@@ -1622,77 +1623,58 @@ function rateFor(cls, job){
   if(st==null){ const j = list.find(x=>x.cls==='Journeyman'); st = (r.pctJ||0)*(j?j.st:0); }
   return {st, ot: st*s.otMultiplier, hw: r.hw||0};
 }
+/* A line can carry its own rate, T&I % and fringe $/hr (the Recap Sheet works that way); blank uses the standard rates. */
 function laborLine(l, job){
-  const r = rateFor(l.cls, job), wage = l.timeType==='Overtime' ? r.ot : r.st, h = +l.hours||0;
-  return {wage, hw:r.hw, cost: h*wage*(1+jobRates(job).ins) + h*r.hw};
+  const r = rateFor(l.cls, job), h = +l.hours||0;
+  const wage = +l.rate>0 ? +l.rate : l.timeType==='Double Time' ? r.st*2 : l.timeType==='Overtime' ? r.ot : r.st;
+  const ins = (l.ti!=null && l.ti!=='') ? +l.ti : jobRates(job).ins, hw = (l.fb!=null && l.fb!=='') ? +l.fb : r.hw;
+  return {wage, hw, cost: h*wage*(1+ins) + h*hw};
 }
 function travelLine(t){
-  const s = Store.settings, hotel=(+t.nights||0)*s.hotelRate, pd=(+t.days||0)*s.perDiem;
-  return {hotel, pd, total: hotel+pd};
+  const s = Store.settings, hotel=(+t.nights||0)*(+s.hotelRate||0), pd=(+t.days||0)*(+s.perDiem||0);   // older lines
+  return {hotel, pd, total: (+t.amount||0) + hotel + pd};
 }
-/* Payment & performance bond – same formula as the CALCULATION sheet in the
-   2026 RECAP workbook:
-     2.5% on the first $100k, 1.5% from $100k to $500k, 1.0% above $500k,
-     each tier grossed up by its own rate (x1.025 / x1.015 / x1.01).
-   $200,000 -> 2,500 + 1,560 + 0 = 4,060                                      */
-const MILLER_ACT = 150000;   // federal bonds (and the premium) only apply above this
-const bondApplies = (j, amount) => j.federal && amount > MILLER_ACT;
-function bondFor(B){
-  B = +B||0; if(B<=0) return {lines:[], total:0};
-  const t1 = B<=100000 ? 0.025*B*1.025 : 2500;
-  const t2 = B<=100000 ? 0 : (B<=500000 ? (B-100000)*0.015*1.015 + 2500*0.015 : 6000);
-  const t3 = B>500000 ? (B-500000)*0.01*1.01 + 8500*0.01 : 0;
-  const lines = [{label:'Amount at 2.5%', amt:t1},{label:'Amount at 1.5%', amt:t2},{label:'Amount at 1.0%', amt:t3}];
-  return {lines, total:t1+t2+t3};
-}
+/* Civil jobs carry no bond. Kept as stubs so older screens that ask get "none". */
+const bondApplies = () => false;
+function bondFor(){ return {lines:[], total:0}; }
 
-/* Bid build-up – follows the Install Recap sheet:
-   I.   Material: supplier quotes + consumables ($/MH) + sales tax, then O&P
-   II.  Labor: hours x rate, H&W, insurance & taxes, clean-up
-   III. Job expenses: tool & truck ($/day per foreman) + other expenses
-        (labor + expenses) get O&P
-   IV.  Subcontracts: Action depts at cost, outside subs + O&P
-   Total less bond -> + bond (federal) -> total with bond                     */
+/* Bid build-up, following the company Recap Sheet (RECAP tab):
+   Material  = takeoff items (with waste) + quoted material, + sales tax, + O&P
+   Labor     = labor estimate hours + takeoff hours at the labor rates, + O&P
+   Expenses  = job expenses + gas, oil & expendables (% of labor), + O&P
+   Equipment = equipment lines, + sales tax, + O&P
+   Subs      = outside subs + O&P; Action trades at their own price (no markup)
+   Total bid = all of the above                                               */
 function rentalLine(r){ return (+r.qty||1)*(+r.rate||0)*(+r.dur||0) + (+r.freight||0); }
-const FOREMAN = new Set(['General Foreman','Foreman']);
+function expenseLine(o){ return (+o.qty && +o.unit) ? (+o.qty)*(+o.unit) : (+o.amount||0); }
 function bidBuild(j){
-  const m = j.markup, s = Store.settings;
-  const q = j.quotes.filter(x=>x.use!=='No');
-  const equip = q.filter(x=>x.cat==='Equipment').reduce((a,x)=>a+(+x.amount||0),0);
-  const pvf   = q.filter(x=>x.cat!=='Equipment').reduce((a,x)=>a+(+x.amount||0),0);
-  // escalation man-hours (recap row 37): paid at the escalation rate, carry journeyman H&W, count for consumables
-  const escH = +m.escHours||0, escRate = m.escRate==null ? DEFAULT_SETTINGS.recap.escRate : (+m.escRate||0);
-  const hwHours = j.estLabor.filter(l=>l.cls!=='Helper').reduce((a,l)=>a+(+l.hours||0),0) + escH;
-  const consumables = (+m.consumablesLump||0) > 0 ? +m.consumablesLump : (+m.consumablesPerMH||0) * hwHours;
-  const matSub = equip + pvf + consumables, tax = matSub*(+m.salesTax||0)/100;
-  const matCost = matSub + tax, matOP = matCost*(+m.matOP||0)/100, matPrice = matCost + matOP;
+  const m = j.markup, op = (+m.op||0)/100, taxR = (+m.salesTax||0)/100;
+  const T = takeoffTotals(j);
+  const quoted = j.quotes.filter(x=>x.use!=='No').reduce((a,x)=>a+(+x.amount||0),0);
+  const matSub = T.mat + quoted, tax = matSub*taxR, matCost = matSub + tax, matOP = matCost*op, matPrice = matCost + matOP;
 
-  const hours = j.estLabor.reduce((a,l)=>a+(+l.hours||0),0);
-  const escalation = escH ? escH*escRate*(1+jobRates(j).ins) + escH*rateFor('Journeyman', j).hw : 0;
-  const labBase = j.estLabor.reduce((a,l)=>a+laborLine(l,j).cost,0) + escalation;
-  const cleanup = labBase*(+m.cleanup||0)/100, labCost = labBase + cleanup;
+  const hours = j.estLabor.reduce((a,l)=>a+(+l.hours||0),0) + T.hrs;
+  const labCost = j.estLabor.reduce((a,l)=>a+laborLine(l,j).cost,0) + takeoffLabor(j, T.hrs);
+  const labOP = labCost*op;
+  const otherExp = j.estOther.reduce((a,o)=>a+expenseLine(o),0);
+  const gas = (labCost+labOP)*(+m.gasPct||0)/100;
+  const expenses = otherExp + gas, expOP = expenses*op;
+  const labExpOP = labOP + expOP, labExpPrice = labCost + expenses + labExpOP;
 
-  const fmHours = j.estLabor.filter(l=>FOREMAN.has(l.cls)).reduce((a,l)=>a+(+l.hours||0),0);
-  const toolTruck = fmHours/8*(+m.toolTruckPerDay||0);
-  const otherExp = j.estOther.reduce((a,o)=>a+(+o.amount||0),0);
-  // the recap carries a standing inter office expense ($200) on every job
-  const interOffice = m.interOffice==null ? DEFAULT_SETTINGS.recap.interOffice : (+m.interOffice||0);
-  const expenses = toolTruck + interOffice + otherExp;
-  const labExpOP = (labCost+expenses)*(+m.labOP||0)/100;
-  const labExpPrice = labCost + expenses + labExpOP;
-
+  const equipBase = j.rentals.filter(x=>x.use!=='No').reduce((a,x)=>a+rentalLine(x),0);
+  const equipTax = equipBase*taxR, equipCost = equipBase + equipTax, equipOP = equipCost*op;
   const sel = j.subs.filter(x=>x.status==='Selected');
-  const actionDepts = sel.filter(x=>x.type==='Action dept').reduce((a,x)=>a+(+x.amount||0),0);
-  const outside = sel.filter(x=>x.type!=='Action dept').reduce((a,x)=>a+(+x.amount||0),0);
-  const rentals = j.rentals.filter(x=>x.use!=='No').reduce((a,x)=>a+rentalLine(x),0);
-  const subOP = (outside+rentals)*(+m.subOP||0)/100, subPrice = actionDepts + outside + rentals + subOP;
+  const actionDepts = sel.filter(x=>x.type==='Action trade' || x.type==='Action dept').reduce((a,x)=>a+(+x.amount||0),0);
+  const outside = sel.filter(x=>!(x.type==='Action trade' || x.type==='Action dept')).reduce((a,x)=>a+(+x.amount||0),0);
+  const subOutOP = outside*op;
+  const subOP = subOutOP + equipOP, subPrice = actionDepts + outside + subOutOP + equipCost + equipOP;
 
   const price = matPrice + labExpPrice + subPrice;
-  const bond = bondApplies(j, price) ? bondFor(price) : {lines:[], total:0};
-  return {equip, pvf, consumables, tax, matCost, matOP, matPrice, hours, escH, escRate, escalation, labCost, cleanup, toolTruck, interOffice, otherExp, expenses, labExpOP, labExpPrice,
-          actionDepts, outside, rentals, subOP, subPrice, price, bond, suggested: price + bond.total,
-          // simple rollups used by the tab footers
-          mat: equip+pvf, subs: actionDepts+outside, lab: labCost, other: expenses};
+  const markupTotal = matOP + labExpOP + subOP;
+  return {takeoffMat:T.mat, takeoffHrs:T.hrs, quoted, tax, matCost, matOP, matPrice, hours, labCost, labOP, gas, otherExp, expenses, expOP, labExpOP, labExpPrice,
+          equipBase, equipTax, equipCost, equipOP, actionDepts, outside, subOutOP, subOP, subPrice, rentals:equipCost, markupTotal,
+          price, bond:{lines:[], total:0}, suggested: price, civilOnly: price - actionDepts,
+          mat: T.mat + quoted, subs: actionDepts + outside, lab: labCost, other: expenses};
 }
 /* Linked change orders: a job can be attached to another job as a change
    order (job.parentId). It keeps its own bid builder; its bid total rolls into
@@ -1947,7 +1929,7 @@ const fld = (label,key,val,type='text',extra='') => `<div class="f ${type==='tex
   type==='textarea' ? `<textarea rows="2" data-k="${key}">${esc(val)}</textarea>`
   : type==='select' ? `<select data-k="${key}">${extra}</select>`
   : `<input type="${type}" data-k="${key}" value="${esc(val)}" ${type==='number'?'step="any"':''}>`}</div>`;
-const opts = (list,v) => list.map(o=>`<option ${o===v?'selected':''}>${o}</option>`).join('');
+const opts = (list,v) => ((v!=null && v!=='' && !list.includes(v)) ? [v, ...list] : list).map(o=>`<option ${o===v?'selected':''}>${o}</option>`).join('');
 
 /* ---------------- Logs (generic editable tables) ----------------
    cols: [label, key, type, options]   type: text|date|number|money|select
@@ -1970,33 +1952,37 @@ const LOGS = {
     cols:[['Date','date','date'],['Classification','cls','select','CLS'],['Employee','employee'],['Time type','timeType','select',['Straight Time','Overtime']],['Hours','hours','number'],['Notes','notes']],
     extraHead:['Wage','H&W','Labor cost'], extra:(r,j)=>{const c=laborLine(r,j); return [money(c.wage,2),money(c.hw,2),money(c.cost,2)];},
     total:j=>totals(j).lab, totalLabel:'Labor cost'},
-  trav:{label:'Hotel & Per Diem', key:'travel',
-    cols:[['Date','date','date'],['Employee','employee'],['Hotel nights','nights','number'],['Per diem days','days','number'],['Notes','notes']],
-    extraHead:['Hotel cost','Per diem','Total'], extra:r=>{const c=travelLine(r); return [money(c.hotel),money(c.pd),money(c.total)];},
+  trav:{label:'Job expenses', key:'travel',
+    cols:[['Date','date','date'],['Expense','desc','select','EXPENSES'],['Details','notes'],['Amount','amount','money']],
     total:j=>totals(j).trav, totalLabel:'Travel cost'},
   // bid-building logs (always open)
-  bq:{label:'Supplier Quotes', key:'quotes',
-    cols:[['Supplier','supplier'],['Quote #','quote'],['Scope / items','desc'],['Recap line','cat','select',['Pipe, Valves, Fittings','Equipment']],['Date','date','date'],['Amount','amount','money'],['Use in bid','use','select',['Yes','No']]],
-    total:j=>bidBuild(j).mat, totalLabel:'Quotes used in bid'},
+  bt:{label:'Takeoff', key:'takeoff', editNum:true,
+    cols:[['Section','sec'],['Item','item'],['Qty','qty','number'],['Unit','unit'],['Material $/unit','mu','number'],['Labor hrs/unit','hu','number'],['Waste','waste','select',['Yes','No']]],
+    extraHead:['Material','Hours'], extra:(r,j)=>{ const t = takeoffLine(r,j); return [money(t.mat,2), (Math.round(t.hrs*100)/100).toLocaleString()]; },
+    total:j=>takeoffTotals(j).mat, totalLabel:'Takeoff material (with waste)'},
+  bq:{label:'Quoted Material', key:'quotes',
+    cols:[['Supplier','supplier'],['Quote #','quote'],['Description','desc'],['Date','date','date'],['Amount','amount','money'],['Use in bid','use','select',['Yes','No']]],
+    total:j=>bidBuild(j).quoted, totalLabel:'Quoted material used in bid'},
   bs:{label:'Subcontractors', key:'subs',
-    cols:[['Company','company'],['Trade / scope','trade','select','TRADES'],['Type','type','select',['Outside sub','Action dept']],['Contact','contact'],['Phone / email','phone'],['Quote #','quote'],['Quote','amount','money'],['Status','status','select',SUB_STATUS]],
+    cols:[['Company','company'],['Scope','trade'],['Type','type','select',['Outside sub','Action trade']],['Contact','contact'],['Phone / email','phone'],['Quote #','quote'],['Quote','amount','money'],['Status','status','select',SUB_STATUS]],
     total:j=>bidBuild(j).subs, totalLabel:'Selected subs'},
-  br:{label:'Equipment Rentals', key:'rentals',
-    cols:[['Vendor','vendor','select',['Sunbelt','United Rentals','H&E','Herc Rentals','Yancey / CAT Rental','Accurate','Other']],['Equipment','equip'],['Quote #','quote'],['Qty','qty','number'],['Rate per','per','select',['Day','Week','Month']],['Rate','rate','money'],['How many','dur','number'],['Freight in/out','freight','money'],['Use in bid','use','select',['Yes','No']]],
+  br:{label:'Equipment', key:'rentals',
+    cols:[['Equipment','equip'],['Qty','qty','number'],['Rate per','per','select',['Day','Week','Month','Load','Trip','Lot']],['Rate','rate','money'],['How many (days, weeks…)','dur','number'],['Use in bid','use','select',['Yes','No']]],
     extraHead:['Total'], extra:r=>[money(rentalLine(r),2)],
-    total:j=>bidBuild(j).rentals, totalLabel:'Rentals used in bid'},
-  bl:{label:'Labor Estimate', key:'estLabor',
-    cols:[['Classification','cls','select','CLS'],['Time type','timeType','select',['Straight Time','Overtime']],['Hours','hours','number'],['Notes','notes']],
+    total:j=>bidBuild(j).equipBase, totalLabel:'Equipment before tax'},
+  bl:{label:'Labor Estimate', key:'estLabor', editNum:true,
+    cols:[['Classification','cls','select','CLS'],['Time type','timeType','select',['Straight Time','Overtime','Double Time']],['Hours','hours','number'],['Rate (blank = standard)','rate','number'],['Notes','notes']],
     extraHead:['Wage','Cost'], extra:(r,j)=>{const c=laborLine(r,j); return [money(c.wage,2),money(c.cost,2)];},
     total:j=>bidBuild(j).lab, totalLabel:'Estimated labor'},
-  bo:{label:'Job Expenses', key:'estOther',
-    cols:[['Expense','desc','select','EXPENSES'],['Details','notes'],['Days / hrs','qty','number'],['Amount','amount','money']],
+  bo:{label:'Expenses', key:'estOther',
+    cols:[['Expense','desc','select','EXPENSES'],['Details','notes'],['Quantity','qty','number'],['Unit cost','unit','money']],
+    extraHead:['Total'], extra:r=>[money(expenseLine(r),2)],
     total:j=>bidBuild(j).other, totalLabel:'Other costs'},
 };
 const NUMT = new Set(['number','money']);
 // Lists taken from the RECAP template
-const TRADES = ['Insulation','Scaffolding','Concrete coring/cutting','Electrical','Sheet metal','Civil','Millwright','Service','Pipe fab shop','Pipe support fab','Temperature controls','Air/water balancing','Hot tap','Crane','Backfill','Trench drain','Operator','Excavation','Permit','Dumpster','Testing','Badges','Plumbing','Other'];
-const EXPENSES = ['Hotel','Per diem','Travel time','Inter office expenses','As-built drawings','Ditching / backfill','Engineering','Field office','Pipe ID','Safety meeting','Welding machine rental','Temporary water / power','Valve tag / pipe identification','Warranty reserve','Permits','Other'];
+const TRADES = [];
+const EXPENSES = ['Permit','Drug testing','Per diem','Motel','Travel','Office and storage','Telephones','Project manager trips','Other'];
 const colOpts = o => o==='ITEMST' ? ITEM_STATUS : o==='CLS' ? Store.settings.laborRates.map(r=>r.cls) : o==='TRADES' ? TRADES : o==='EXPENSES' ? EXPENSES : o;
 
 function logTable(j, tabKey){
@@ -2174,7 +2160,7 @@ function bindLog(j, wrap){
   });
   if(wrap.dataset.log==='mat'){ const T = moveTargets();
     wrap.querySelectorAll('[data-move]').forEach(s=>s.onchange=()=>moveMaterial(j, +s.dataset.move, T[+s.value])); }
-  wrap.querySelectorAll('[data-edit]').forEach(s=>s.onchange=()=>{ j[L.key][+s.dataset.edit][s.dataset.ek] = s.type==='number' ? +s.value : s.value; changed(); if(L.key==='materialItems') writeMaterialList(j).catch(()=>{}); });
+  wrap.querySelectorAll('[data-edit]').forEach(s=>s.onchange=()=>{ j[L.key][+s.dataset.edit][s.dataset.ek] = s.type==='number' ? +s.value : s.value; if(L.key==='takeoff' && (s.dataset.ek==='mu'||s.dataset.ek==='hu')) rememberPrice(j[L.key][+s.dataset.edit]); changed(); if(L.key==='materialItems') writeMaterialList(j).catch(()=>{}); });
   if(wrap.querySelector('[data-addrow]')) wrap.querySelector('[data-addrow]').onclick = ()=>{
     const row = {}; let filled = false;
     wrap.querySelectorAll('[data-add]').forEach(el=>{
@@ -2188,7 +2174,7 @@ function bindLog(j, wrap){
 }
 function changed(){ Store.save(); render(); renderDrawer(); }
 
-let bidTab = 'bq';
+let bidTab = 'bt';
 /* Federal bonding requirements (Miller Act / FAR Part 28) – informational.
    The premium above is what the surety charges; these are the bonds the
    government will require at this contract size.                           */
@@ -2208,7 +2194,7 @@ function fedBox(j,b){
 /* ---------------- Bid revisions ----------------
    Saving a revision freezes a copy of everything in "Build the bid" plus the
    bid total. The working copy is always the next revision number.           */
-const SNAP_KEYS = ['quotes','subs','rentals','estLabor','estOther','markup','rates','federal','bidBond','bidTotal'];
+const SNAP_KEYS = ['takeoff','quotes','subs','rentals','estLabor','estOther','markup','rates','bidTotal'];
 const revName = n => n===0 ? 'Original' : 'Rev ' + n;
 function snapOf(j){ const s={}; SNAP_KEYS.forEach(k=>s[k]=structuredClone(j[k])); return s; }
 function buildOfSnap(j, snap){ return bidBuild(normalizeJob(Object.assign({}, structuredClone(j), structuredClone(snap)))); }
@@ -2241,7 +2227,7 @@ function saveRevision(j){
 }
 function revHistory(j){
   const now = bidBuild(j);
-  const rows = [['Material price','matPrice'],['Labor & expenses','labExpPrice'],['Subcontracts & rentals','subPrice'],['Bond','bondT'],['Total','suggested']];
+  const rows = [['Material','matPrice'],['Labor & expenses','labExpPrice'],['Equipment & subs','subPrice'],['Total','suggested']];
   const val = (b,k) => k==='bondT' ? b.bond.total : b[k];
   const R = j.revisions.slice().reverse();
   $('#pickBox').innerHTML = `<h3>Revision history · ${esc(j.name)}</h3>
@@ -2314,33 +2300,33 @@ function bidBuilderCard(j){
   const f = (label, val) => `<span class="bf">${label}${val!==undefined?` <b>${money(val)}</b>`:''}</span>`;
   /* only what the tab's own table and the totals box below don't already show */
   const SET = {
-    bq: `${f(`Consumables ${pin('consumablesPerMH',j)} $/MH or lump $${pin('consumablesLump',j)}`, b.consumables)}${f(`Sales tax ${pin('salesTax',j)}%`, b.tax)}${f(`O&amp;P ${pin('matOP',j)}%`, b.matOP)}`,
-    bs: `${f(`O&amp;P on subs &amp; rentals ${pin('subOP',j)}%`, b.subOP)}`,
-    bl: `<span class="bf">Rates <select id="rateSel">${rateOptions(j)}</select><button class="btn sm" id="rateEdit">Edit rates</button></span>${f(`Escalation ${pin('escHours',j)} MH × $${pin('escRate',j)}`, b.escalation)}${f(`Clean-up ${pin('cleanup',j)}%`, b.cleanup)}${f(`O&amp;P on labor &amp; expenses ${pin('labOP',j)}%`, b.labExpOP)}`,
-    bo: `${f(`Tool &amp; truck ${pin('toolTruckPerDay',j)} $/day`, b.toolTruck)}${f(`Inter office $${pin('interOffice',j)}`)}`
+    bt: calcPanel(j),
+    bq: `${f(`Sales tax ${pin('salesTax',j)}%`, b.tax)}${f(`O&amp;P ${pin('op',j)}%`, b.matOP)}`,
+    bs: `${f(`O&amp;P on outside subs ${pin('op',j)}%`, b.subOutOP)}<span class="bf">Action trades are added at their own price.</span>`,
+    br: equipPanel(j) + `${f(`Sales tax ${pin('salesTax',j)}%`, b.equipTax)}${f(`O&amp;P ${pin('op',j)}%`, b.equipOP)}`,
+    bl: `<span class="bf">Takeoff hours <b>${(Math.round(b.takeoffHrs*10)/10).toLocaleString()}</b> are priced at the Labor rate</span>${f(`O&amp;P ${pin('op',j)}%`, b.labOP)}`,
+    bo: `${f(`Gas, oil &amp; expendables ${pin('gasPct',j)}% of labor`, b.gas)}${f(`O&amp;P ${pin('op',j)}%`, b.expOP)}`
   };
-  const bond = bondApplies(j,b.price);
   return `<div class="card"><h4>Build the bid ${j.federal?'<span class="pill fed">Federal – bond applies</span>':''}</h4>
     ${revBar(j)}
-    <div class="tabs">${['bq','bs','br','bl','bo'].map(k=>`<button class="tab ${k===bidTab?'on':''}" data-btab="${k}">${LOGS[k].label}<span class="n">${j[LOGS[k].key].length}</span></button>`).join('')}</div>
+    <div class="tabs">${['bt','bq','bl','br','bs','bo'].map(k=>`<button class="tab ${k===bidTab?'on':''}" data-btab="${k}">${LOGS[k].label}<span class="n">${j[LOGS[k].key].length}</span></button>`).join('')}</div>
     ${SET[bidTab]?`<div class="bset">${SET[bidTab]}</div>`:''}
     ${logTable(j,bidTab)}
     <div class="sum btot">
-      <div class="bt3">
+      <div class="bt3 civtot">
         <div><span>Material</span><b>${money(b.matPrice)}</b></div>
-        <div><span>Labor &amp; expenses</span><b>${money(b.labExpPrice)}</b></div>
-        <div><span>Subcontracts</span><b>${money(b.subPrice)}</b></div>
-        <div><span>${bond?'Bond':'No bond'}</span><b>${bond?money(b.bond.total):'—'}</b></div>
+        <div><span>Labor</span><b>${money(b.labCost+b.labOP)}</b></div>
+        <div><span>Expenses</span><b>${money(b.expenses+b.expOP)}</b></div>
+        <div><span>Equipment</span><b>${money(b.equipCost+b.equipOP)}</b></div>
+        <div><span>Subcontractors</span><b>${money(b.actionDepts+b.outside+b.subOutOP)}</b></div>
       </div>
-      ${bond ? `<div class="bondd">${b.bond.lines.map(l=>`<div><span>${l.label}</span><span>${money(l.amt,2)}</span></div>`).join('')}</div>`
-        : `<div class="note bnote">No bond: ${j.federal?'federal, $150,000 or less':'not a federal job'}. Price less bond ${money(b.price)}.</div>`}
-      <div class="r big"><span>Total price with bond</span><b>${money(b.suggested)}</b></div>
-      ${j.federal ? fedBox(j,b) : ''}
+      <div class="note bnote">Total hours ${(Math.round(b.hours*10)/10).toLocaleString()} · O&amp;P ${money(b.markupTotal)}${b.actionDepts?` · Civil only (less Action trades) ${money(b.civilOnly)}`:''}</div>
+      <div class="r big"><span>Total bid</span><b>${money(b.suggested)}</b></div>
       <div class="bbtns">
         <button class="btn primary" id="useBid">Use as bid total</button>
-        <button class="btn" id="recapImp">📥 Import a recap (.xlsx)</button>
-        <button class="btn" id="recapBtn">📄 Fill recap sheet</button>
-        <button class="btn" id="letterBtn">✉️ Quote letter</button>
+        <button class="btn" id="propBtn">📄 Proposal</button>
+        <button class="btn" id="civRecapImp">📥 Import a Recap Sheet</button>
+        <button class="btn" id="civRecapFill">📊 Make Recap Sheet</button>
       </div>
       ${(j.recapImports||[]).length?`<div class="riimp">Last import: ${esc(j.recapImports[j.recapImports.length-1].file)} on ${fdate(new Date(j.recapImports[j.recapImports.length-1].at).toISOString().slice(0,10))}${j.recapImports.length>1?` · ${j.recapImports.length} imports in all, see Revision history`:''}</div>`:''}
       ${j.bidTotal? `<div class="note" style="margin-top:6px;text-align:center">Current bid total ${money(j.bidTotal)}${b.suggested>0 && Math.abs(diff)>=1?` (${diff>0?'+':''}${money(diff)} vs suggested)`:''}</div>`:''}
@@ -2357,7 +2343,7 @@ function jobTabs(j){
   if(MAT_TABS.includes(openTab)) matSub = openTab;
   const inMat = MAT_TABS.includes(openTab);
   if(openTab==='co' && !(j.changeOrders||[]).length) openTab = 'mat';
-  const top = [...((j.changeOrders||[]).length ? [['co','Earlier COs','Change orders typed in before v0.38']] : []),['matg','Material','Material orders, material on job and quotes'],['lab','Labor','Labor Hours'],['trav','Hotel & Per Diem','Hotel & Per Diem']];
+  const top = [...((j.changeOrders||[]).length ? [['co','Earlier COs','Change orders typed in before v0.38']] : []),['matg','Material','Material orders, material on job and quotes'],['lab','Labor','Labor Hours'],['trav','Job expenses','Permits, per diem, motel, travel and other job costs']];
   const n = k => k==='matg' ? MAT_TABS.reduce((s,x)=>s+jobTabCount(j,x),0) : jobTabCount(j,k);
   const on = k => k==='matg' ? inMat : k===openTab;
   const sub = [['mat','Orders'],['items','On job'],['quotes','Quotes']];
@@ -2478,6 +2464,7 @@ function renderDrawer(){
     if(v==='std') j.rates = null; else if(v==='own') return; else j.rates = structuredClone((Store.settings.rateSets||[])[+v]);
     changed(); toast(`Using ${jobRates(j).name} for this job`); };
   if($('#rateEdit')) $('#rateEdit').onclick = ()=>editJobRates(j);
+  bindCalc(j); bindEquip(j); if($('#propBtn')) $('#propBtn').onclick = ()=>Proposal.open(j); if($('#civRecapImp')) $('#civRecapImp').onclick = ()=>CivilRecap.pick(j); if($('#civRecapFill')) $('#civRecapFill').onclick = ()=>CivilRecap.fill(j);
   $('#useBid').onclick = ()=>{ j.bidTotal = Math.round(bidBuild(j).suggested*100)/100; changed(); toast('Bid total updated'); };
 
   $('#drawer').querySelectorAll('[data-k]').forEach(el=>el.onchange=()=>{
@@ -3091,7 +3078,7 @@ $('#btnNew').onclick = ()=>{
     const name = $('#nName').value.trim(), fed = document.querySelector('input[name=nFed]:checked');
     if(!name){ toast('Enter a job name'); return; }
     if(!fed){ toast('Answer: is this a federal job?'); return; }
-    const j = normalizeJob({id:'job-'+Date.now(), sv:$('#nSv').value.trim(), name, priority:$('#nPri').value, estStatus:'In Progress', startDate:today(), bidStatus:'Estimating', federal: fed.value==='yes',
+    const j = normalizeJob({id:'job-'+Date.now(), sv:$('#nSv').value.trim(), name, priority:$('#nPri').value, estStatus:'In Progress', startDate:today(), bidStatus:'Estimating', federal: false,
       recapLocation:($('#nLoc').value||'').trim(), recapDesc:($('#svDesc').value||'').trim()});
     Store.jobs.unshift(j); Store.save();
     $('#newBid').classList.remove('open'); filter='Active'; bidTab='bq'; render(); openJob(j.id);
@@ -3130,10 +3117,6 @@ function newChangeOrder(preId){
       <div class="svprev" id="svPrev"></div>
       <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap"><button class="btn" id="svCopy">Copy email</button><button class="btn primary" id="svMail">Open in Outlook</button></div>
     </details>
-    <div class="fedq"><b>Is this a federal job?</b>
-      <div class="note" id="ncoFedNote">Federal jobs get the payment &amp; performance bond added to the bid automatically.</div>
-      <div class="yn"><label><input type="radio" name="ncoFed" value="yes"> Yes, federal</label><label><input type="radio" name="ncoFed" value="no"> No</label></div>
-    </div>
     <div class="ncofoot"><button class="btn" id="ncoCancel">Cancel</button><button class="btn primary" id="ncoCreate">Create change order</button></div>`;
   $('#newBox').innerHTML = '';
   const drawJob = ()=>{
@@ -3142,7 +3125,6 @@ function newChangeOrder(preId){
     if(P){
       $('#ncoJob').innerHTML = `<div class="ncopicked"><span class="dot" style="background:${sColor(P.bidStatus)}"></span><div class="pkmain"><b>${esc(P.name)}</b><span class="note">${idLine(P)} · Revised ${money(totals(P).revised)}${childrenOf(P.id).length?` · this will be CO ${childrenOf(P.id).length+1}`:' · this will be CO 1'}</span></div>${jobs.length>1?'<button class="btn sm" id="ncoChange">Change</button>':''}</div>`;
       if($('#ncoChange')) $('#ncoChange').onclick = ()=>{ chosen=null; drawJob(); setTimeout(()=>$('#ncoQ')&&$('#ncoQ').focus(),30); };
-      $('#ncoFedNote').textContent = `The main job is ${P.federal?'federal':'not federal'}. Federal jobs get the payment & performance bond added to the bid automatically.`;
       return;
     }
     if(!jobs.length){ $('#ncoJob').innerHTML = `<div class="ncoempty">No awarded jobs yet. Mark a bid <b>Awarded</b> first, then you can add change orders to it.</div>`; return; }
@@ -3160,14 +3142,13 @@ function newChangeOrder(preId){
   setTimeout(()=>{ const f = chosen ? $('#ncoName') : $('#ncoQ'); if(f) f.focus(); },50);
   $('#ncoCancel').onclick = ()=>$('#newCO').classList.remove('open');
   $('#ncoCreate').onclick = ()=>{
-    const P = chosen && Store.get(chosen), name = $('#ncoName').value.trim(), fed = document.querySelector('input[name=ncoFed]:checked');
+    const P = chosen && Store.get(chosen), name = $('#ncoName').value.trim();
     if(!P){ toast('Pick the awarded job this change order is for'); return; }
     if(!name){ toast('Enter a change order name'); return $('#ncoName').focus(); }
-    if(!fed){ toast('Answer: is this a federal job?'); return; }
     const j = normalizeJob({id:'job-'+Date.now(), sv:$('#ncoSv').value.trim(), name, priority:$('#ncoPri').value, estStatus:'In Progress', startDate:today(), bidStatus:'Estimating',
-      federal: fed.value==='yes', parentId: P.id, recapLocation: P.recapLocation||'', recapDesc:($('#ncoDesc').value||'').trim()});
+      federal: false, parentId: P.id, recapLocation: P.recapLocation||'', recapDesc:($('#ncoDesc').value||'').trim()});
     Store.jobs.unshift(j); Store.save();
-    $('#newCO').classList.remove('open'); bidTab='bq'; render(); openJob(j.id);
+    $('#newCO').classList.remove('open'); bidTab='bt'; render(); openJob(j.id);
     toast(`Change order ${childrenOf(P.id).length} added to ${P.name}`);
   };
 }
@@ -3334,24 +3315,26 @@ $('#btnSettings').onclick = ()=>{
   $('#settingsBox').innerHTML = `<h3>Rates &amp; settings</h3>
     <div id="ctSec">${Contacts.section()}</div>
     <h4 style="margin:18px 0 6px;font-size:13px;color:var(--muted);text-transform:uppercase">Civil defaults</h4>
-    <div class="note">Used for every new bid. Each bid can still change its own numbers.</div>
+    <div class="note">New bids start with these numbers (from the company Recap Sheet). Each bid can still change its own.</div>
     <div class="form" id="sCivil">
-      <div class="f"><label>Markup on total cost (%)</label><input data-civ="markupPct" type="number" step="any" value="${(s.civil||{}).markupPct??20}"></div>
-      <div class="f"><label>Waste (%)</label><input data-civ="wastePct" type="number" step="any" value="${(s.civil||{}).wastePct??10}"></div>
-      <div class="f"><label>Proposal valid (days)</label><input data-civ="proposalValidDays" type="number" step="1" value="${(s.civil||{}).proposalValidDays??30}"></div>
-      <div class="f"><label>Document font</label><input data-civ="docFont" data-txt value="${esc((s.civil||{}).docFont||'Arial')}"></div>
-      <div class="f"><label>Font size</label><input data-civ="docFontSize" type="number" step="0.5" value="${(s.civil||{}).docFontSize??11}"></div>
+      <div class="f"><label>O&amp;P on everything (%)</label><input data-rc="op" type="number" step="any" value="${(s.recap||{}).op??20}"></div>
+      <div class="f"><label>Sales tax on material &amp; equipment (%)</label><input data-rc="salesTax" type="number" step="any" value="${(s.recap||{}).salesTax??8}"></div>
+      <div class="f"><label>Waste on takeoff material (%)</label><input data-rc="waste" type="number" step="any" value="${(s.recap||{}).waste??10}"></div>
+      <div class="f"><label>Gas, oil &amp; expendables (% of labor)</label><input data-rc="gasPct" type="number" step="any" value="${(s.recap||{}).gasPct??0}"></div>
+      <div class="f"><label>Proposal pricing good for (days)</label><input data-civ="proposalValidDays" type="number" step="1" value="${(s.civil||{}).proposalValidDays??30}"></div>
+      <div class="f"><label>EST # starts with</label><input data-civ="estPrefix" data-txt value="${esc((s.civil||{}).estPrefix??'GC')}"></div>
+      <div class="f"><label>Proposals signed by</label><input data-civ="signName" data-txt value="${esc((s.civil||{}).signName||'')}" placeholder="Your name"></div>
+      <div class="f"><label>Title</label><input data-civ="signTitle" data-txt value="${esc((s.civil||{}).signTitle||'')}"></div>
+      <div class="f"><label>Email</label><input data-civ="signEmail" data-txt value="${esc((s.civil||{}).signEmail||'')}"></div>
+      <div class="f"><label>Cell</label><input data-civ="signCell" data-txt value="${esc((s.civil||{}).signCell||'')}"></div>
     </div>
     ${window.desktop ? `<div class="note" id="sDataLoc" style="margin-top:8px">Your data is saved on this computer.</div>` : ''}
+    ${window.desktop ? `<div class="note" id="sRoot" style="margin-top:8px">Job folders: …</div>` : ''}
     <h4 style="margin:18px 0 6px;font-size:13px;color:var(--muted);text-transform:uppercase">Rates</h4>
     <div class="form" id="sForm">
       <div class="f"><label>OT multiplier</label><input data-s="otMultiplier" type="number" step="any" value="${s.otMultiplier}"></div>
       <div class="f"><label>Insurance &amp; taxes (%)</label><input data-s="insuranceTaxes" data-pct type="number" step="any" value="${(s.insuranceTaxes*100).toFixed(1)}"></div>
-      <div class="f"><label>Hotel rate / night</label><input data-s="hotelRate" type="number" step="any" value="${s.hotelRate}"></div>
-      <div class="f"><label>Per diem / day</label><input data-s="perDiem" type="number" step="any" value="${s.perDiem}"></div>
     </div>
-    <h4 style="margin:16px 0 6px;font-size:13px;color:var(--muted);text-transform:uppercase">Payment &amp; performance bond (federal jobs)</h4>
-    <div class="note">Same formula as the CALCULATION sheet in your 2026 RECAP: 2.5% on the first $100,000, 1.5% from $100,000 to $500,000, 1.0% above $500,000. Only added on federal jobs over $150,000, and figured from each bid's own total.</div>
     <h4 style="margin:16px 0 6px;font-size:13px;color:var(--muted);text-transform:uppercase">Labor rates</h4>
     <table><thead><tr><th>Classification</th><th class="num">ST rate</th><th class="num">OT rate</th><th class="num">H&amp;W</th></tr></thead><tbody>
     ${s.laborRates.map((r,i)=>{const x=rateFor(r.cls); return `<tr><td>${esc(r.cls)}${r.pctJ?` <span class="note">(${Math.round(r.pctJ*1000)/10}% of Journeyman)</span>`:''}</td>
@@ -3374,12 +3357,19 @@ $('#btnSettings').onclick = ()=>{
       <button class="btn primary" id="sDone">Done</button></div>`;
   $('#settings').classList.add('open'); RecapTpl.box(); LetterTpl.box(); if(window.RfiTpl) RfiTpl.box();
   $('#settingsBox').querySelectorAll('[data-civ]').forEach(el=>el.onchange=()=>{
-    const k = el.dataset.civ, c = s.civil = Object.assign({}, DEFAULT_SETTINGS.civil, s.civil);
-    c[k] = el.dataset.txt!==undefined ? el.value.trim() : (+el.value||0);
-    // one markup on the whole cost: material, labor & expenses and subs all carry the same %
-    if(k==='markupPct') s.recap = Object.assign({}, DEFAULT_SETTINGS.recap, s.recap, {matOP:c.markupPct, labOP:c.markupPct, subOP:c.markupPct});
+    const c = s.civil = Object.assign({}, DEFAULT_SETTINGS.civil, s.civil);
+    c[el.dataset.civ] = el.dataset.txt!==undefined ? el.value.trim() : (+el.value||0);
     Store.save(); render(); if(openId) renderDrawer();
   });
+  // new bids start with these; a bid already started keeps its own numbers
+  $('#settingsBox').querySelectorAll('[data-rc]').forEach(el=>el.onchange=()=>{
+    s.recap = Object.assign({}, DEFAULT_SETTINGS.recap, s.recap, {[el.dataset.rc]: +el.value||0});
+    Store.save(); render();
+  });
+  if(window.desktop && $('#sRoot')) window.desktop.files.root(s.rootFolder).then(r=>{ const el=$('#sRoot'); if(!el) return;
+    el.innerHTML = 'Job folders go in <code>'+esc(r)+'</code>. <button class="btn sm" id="sRootPick">Change…</button> <button class="btn sm" id="sRootOpen">Open</button>';
+    $('#sRootPick').onclick = async ()=>{ const p = await window.desktop.files.pickRoot(); if(p){ s.rootFolder = p; Store.save(); $('#btnSettings').onclick(); toast('Job folders now go in '+p); } };
+    $('#sRootOpen').onclick = ()=>window.desktop.files.openFolder(s.rootFolder); });
   if(window.desktop && $('#sDataLoc')) window.desktop.info().then(i=>{ const el=$('#sDataLoc'); if(el) el.innerHTML = 'Your data is saved on this computer in <code>'+esc(i.dbFile)+'</code> (version '+esc(i.version)+'). <button class="btn sm" id="sOpenData">Open folder</button>'; const b=$('#sOpenData'); if(b) b.onclick=()=>window.desktop.openDataFolder(); });
   $('#settingsBox').querySelectorAll('[data-s]').forEach(el=>el.onchange=()=>{
     const k=el.dataset.s; s[k] = k==='rootFolder' ? el.value : (+el.value)/(el.dataset.pct!==undefined?100:1);
@@ -6556,6 +6546,7 @@ function row(k, name, sub, total, at, by, size, act, pc, rn){
 }
 const PRINT_IC = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 7.5V3h9v4.5"/><rect x="2.5" y="7.5" width="15" height="7" rx="1.6"/><path d="M5.5 12h9v5h-9z"/></svg>';
 function filesCard(j){
+  if(window.civilFilesCard) return window.civilFilesCard(j);   // desktop: the job folder on disk
   const L = filesOf(j), f = NJ.filter[j.id] || 'all', top = folderJob(j), done = !!top.completedDate;
   const cnt = k => k==='all' ? L.length : L.filter(x=>x.k===k).length;
   const rows = L.filter(x=>f==='all'||x.k===f).map(x=>x.html).join('');
@@ -6636,14 +6627,14 @@ function rnSave(j, key, raw){
 }
 
 /* ---------- 3b. Bid steps strip ---------- */
-const STEPS = ['Details','Import recap','Review','Quote letter'];
-function stage(j){ return (j.letter && j.letter.made) ? 4 : (j.recapImports||[]).length ? 3 : 1; }
+const STEPS = ['Details','Takeoff','Proposal'];
+function stage(j){ return (j.proposal && j.proposal.made) ? 3 : (j.takeoff||[]).length ? 2 : 1; }
 function stepsCard(j){
   if(!['Estimating','Bid Sent'].includes(j.bidStatus)) return '';
-  const n = stage(j); if(j.bidStatus==='Bid Sent' && n>=4) return '';
+  const n = stage(j); if(j.bidStatus==='Bid Sent' && n>=3) return '';
   return `<div class="card njsteps-card"><h4>Bid steps</h4>
     <div class="njbs"><ol>${STEPS.map((s,i)=>`<li class="${i<n?'done':i===n?'cur':''}"><div class="bar"></div><span>${i<n?'✓ ':''}${s}</span></li>`).join('')}</ol>
-    ${n>=4 ? `<span class="pill ok">Ready to send</span>` : canEdit() ? `<button class="btn primary" id="njCont">Continue: ${STEPS[n]} →</button>` : ''}</div></div>`;
+    ${n>=3 ? `<span class="pill ok">Ready to send</span>` : canEdit() ? `<button class="btn primary" id="njCont">Continue: ${STEPS[n]} →</button>` : ''}</div></div>`;
 }
 
 /* ---------- drawer ---------- */
@@ -6700,17 +6691,13 @@ function openActions(j, btn){
   if(ed){
     h += `<div class="sep"></div><div class="grp">Make</div>`;
     if(F.bidStatus==='Awarded') h += it('newco','＋','New change order', isChild(j) ? 'On '+esc(F.name) : 'Priced as its own linked bid');
-    if(window.Walk) h += it('walk','✓','Site walkthrough', esc(Walk.sum(j)));
-    h += it('letter','✉','Quote letter','Word + PDF, saved to Files');
-    h += it('rfi','?','RFI (request for information)', (j.rfis||[]).length ? (j.rfis.length+' on this job · new one or the log') : 'Company RFI form, Word + PDF, saved to Files');
-    h += it('recap','⬇','Import a recap (.xlsx)','Fills the bid builder, copy saved to Files');
+    h += it('proposal','📄','Proposal','Word, from the company proposal');
     h += `<div class="sep"></div><div class="grp">Job</div>`;
-    if(top && awarded) h += F.completedDate ? it('reopen','↺','Reopen job','Completed '+fdate(F.completedDate)) : it('complete','✓','Mark job completed','Removes quote PDFs online. PC files stay.');
+    if(top && awarded) h += F.completedDate ? it('reopen','↺','Reopen job','Completed '+fdate(F.completedDate)) : it('complete','✓','Mark job completed','Marks the job completed');
     if(isChild(j)) h += it('detach','↩','Make this its own job again');
     else if(!childrenOf(j.id).length) h += it('makeco','↪','Add as change order to another job');
     h += it('delete','🗑','Delete this job','Goes to Recently deleted','danger');
   }
-  if(!ed && window.Walk) h += `<div class="sep"></div><div class="grp">Field</div>` + it('walk','✓','Site walkthrough', esc(Walk.sum(j)));
   if(window.PrintAll && QuotePdfs.avail() && ((j.quotePdfs||[]).length || docsOf(j).length)) h += `<div class="sep"></div><div class="grp">Files</div>` + it('printall','⎙','Print all files','One PDF with a cover list, or a zip of the originals');
   if(F.bidStatus==='Awarded' && window.PM) h += `<div class="sep"></div><div class="grp">Project Manager</div>` + it('pm','$','Billing schedule & pay apps','Schedule of values, retainage, billing plan');
   const m = document.createElement('div'); m.className = 'njmenu'; m.setAttribute('role','menu'); m.innerHTML = h;
@@ -6738,6 +6725,7 @@ function openActions(j, btn){
     if(a==='rfi') return openRfi(j);
     if(a==='recap') return importRecap(j);
     if(a==='forms'){ openTab = 'tools'; renderDrawer(); const t = $('#drawer .tabs.jt'); if(t) t.scrollIntoView({block:'start', behavior:'smooth'}); return toast('Press Warehouse forms on the returned tool list'); }
+    if(a==='proposal') return Proposal.open(j);
     if(a==='complete') return completeJob(j);
     if(a==='reopen') return reopenJob(j);
     if(a==='detach'){ const x = $('#dDetach'); return x && x.click(); }
@@ -6749,9 +6737,9 @@ function openActions(j, btn){
 }
 
 /* ---------- 3. Guided New bid ---------- */
-const LAB = ['Details','Recap','Review','Quote letter'];
+const LAB = ['Details','Takeoff','Proposal'];
 const stepsHTML = (cur, done) => `<ol class="njsteps">${LAB.map((l,i)=>`<li class="${i<done||i<cur?'done':i===cur?'cur':''}"><div class="bar"></div><div class="lb"><span class="nb">${i<done||i<cur?'✓':i+1}</span><span class="tx">${l}</span></div></li>`).join('')}</ol>
-  <div class="njstepm">Step <b>${cur+1} of 4</b> · ${LAB[cur]}</div>`;
+  <div class="njstepm">Step <b>${cur+1} of 3</b> · ${LAB[cur]}</div>`;
 const Guided = NJ.Guided = {
   st:null, obs:null, poll:null,
   open(){
@@ -6765,10 +6753,6 @@ const Guided = NJ.Guided = {
           <div class="f"><label>SV number</label><input id="nSv" placeholder="SV26-____"></div>
           <div class="f"><label>Job location</label><input id="nLoc" placeholder="City, State"></div>
           <div class="f"><label>Priority</label><select id="nPri">${opts(['Low','Normal','High'],'Normal')}</select></div>
-        </div>
-        <div class="fedq" id="njFed"><b>Is this a federal job?</b>
-          <div class="note">Federal jobs get the payment &amp; performance bond added automatically with the tiered formula. No bond at $150,000 or less.</div>
-          <div class="yn"><label><input type="radio" name="nFed" value="yes"> Yes, federal</label><label><input type="radio" name="nFed" value="no"> No</label></div>
         </div>
         <details class="svreq" id="svReq"><summary>✉ Need an SV #? Email a request</summary>
           <div class="form">
@@ -6788,17 +6772,16 @@ const Guided = NJ.Guided = {
     $('#newBid').onclick = e=>{ if(e.target.id==='newBid') this.close(); };
     document.querySelectorAll('input[name=nFed]').forEach(r=>r.onchange = ()=>$('#njFed').classList.remove('njneed'));
     $('#njNext').onclick = ev=>{ ev.stopPropagation();
-      const name = $('#nName').value.trim(), fed = document.querySelector('input[name=nFed]:checked'), err = $('#njErr');
+      const name = $('#nName').value.trim(), err = $('#njErr');
       if(!name){ err.textContent = 'Type the job name.'; $('#nName').focus(); return; }
-      if(!fed){ err.textContent = 'Answer: is this a federal job?'; $('#njFed').classList.add('njneed'); return; }
-      const j = normalizeJob({id:'job-'+Date.now(), sv:$('#nSv').value.trim(), name, priority:$('#nPri').value, estStatus:'In Progress', startDate:today(), bidStatus:'Estimating', federal: fed.value==='yes',
+      const j = normalizeJob({id:'job-'+Date.now(), sv:$('#nSv').value.trim(), name, priority:$('#nPri').value, estStatus:'In Progress', startDate:today(), bidStatus:'Estimating', federal: false,
         recapLocation:($('#nLoc').value||'').trim(), recapDesc:($('#svDesc').value||'').trim()});
-      Store.jobs.unshift(j); Store.save(); filter = 'Active'; bidTab = 'bq'; render(); openJob(j.id);
-      this.recapStep(j);
+      Store.jobs.unshift(j); Store.save(); filter = 'Active'; bidTab = 'bt'; render(); this.close(); openJob(j.id);
+      toast('Bid created. Start the takeoff with a calculator.');
     };
   },
   close(){ $('#newBid').classList.remove('open'); $('#newBox').classList.remove('njflow'); },
-  resume(j){ const n = stage(j); if(n<3) this.recapStep(j); else this.letterStep(j); },
+  resume(j){ const n = stage(j); if(n<2){ bidTab = 'bt'; renderDrawer(); const c = $('#drawer .civcalc'); if(c) c.scrollIntoView({block:'center', behavior:'smooth'}); } else Proposal.open(j); },
   recapStep(j){
     this.st = {step:1, job:j.id};
     const B0 = $('#newBox'), B = B0.cloneNode(false); B0.replaceWith(B); B.classList.add('njflow'); // drops the SV-request listeners from step 1
@@ -7327,7 +7310,6 @@ const PM = window.PM = {
       ${this.setupHTML(j)}
       <div class="pmstart">
         <button type="button" class="pmopt" data-pmstart="bid"><b>From the bid</b><span>${b.price>0?'Material, labor & expenses, subcontracts'+(b.bond.total?' and bond':'')+', scaled to the bid total':'One base contract line (this job has no bid builder lines)'}, plus a line for each approved change order.</span></button>
-        <button type="button" class="pmopt" data-pmstart="phases"><b>By plumbing phase</b><span>Mobilization 5%, Underground 15%, Rough-in 35%, Top-out 15%, Fixtures & trim 20%, Closeout 10%, plus approved COs.</span></button>
         <button type="button" class="pmopt" data-pmstart="blank"><b>Blank</b><span>Type the lines yourself, for example to match the GC's schedule of values.</span></button>
       </div></div>`;
   },
@@ -11515,6 +11497,7 @@ WK.sum = function(j){ const s = stats(j); return s.a || s.p || (j.walk && j.walk
 WK.test = {sections, allItems, stats, payload, setAns, ans};
 })();
 </script>
+<script src="civil.js"></script>
 <script>
 /* Desktop: when a new version has downloaded, ask before restarting (never restarts on its own). */
 if(window.desktop && window.desktop.onUpdateReady){

@@ -3,6 +3,7 @@ const { app, BrowserWindow, ipcMain, shell, dialog, screen } = require('electron
 const path = require('path');
 const fs = require('fs');
 const { LocalDB } = require('./db');
+const F = require('./files');
 
 app.setName('Action Civil PRO');
 if(process.env.ACP_DATA_DIR) app.setPath('userData', process.env.ACP_DATA_DIR);   // tests use a temp folder
@@ -55,6 +56,18 @@ ipcMain.handle('db:save', (_e, data) => { db.save(data); return true; });
 ipcMain.on('db:saveSync', (e, data) => { try{ db.save(data); e.returnValue = true; }catch(err){ console.error(err); e.returnValue = false; } });
 ipcMain.handle('app:info', () => ({ version: app.getVersion(), dataDir: DATA_DIR, dbFile: DB_FILE }));
 ipcMain.handle('app:openDataFolder', () => shell.openPath(DATA_DIR));
+
+/* ---------- job folders (writes only inside the projects folder, never over a file) ---------- */
+const rootOf = setting => F.resolveRoot(setting, app.getPath('documents'));
+const guard = (setting, p) => { if(!F.inside(rootOf(setting), p)) throw new Error('That file is not in the projects folder'); return p; };
+ipcMain.handle('fs:root', (_e, setting) => rootOf(setting));
+ipcMain.handle('fs:ensure', (_e, setting, folder) => F.ensureJob(rootOf(setting), folder));
+ipcMain.handle('fs:save', (_e, setting, folder, sub, name, bytes) => F.saveNew(rootOf(setting), folder, sub, name, bytes));
+ipcMain.handle('fs:list', (_e, setting, folder) => F.listJob(rootOf(setting), folder));
+ipcMain.handle('fs:open', async (_e, setting, p) => { const err = await shell.openPath(guard(setting, p)); if(err) throw new Error(err); return true; });
+ipcMain.handle('fs:show', (_e, setting, p) => { shell.showItemInFolder(guard(setting, p)); return true; });
+ipcMain.handle('fs:openFolder', async (_e, setting, folder) => { const d = folder ? F.ensureJob(rootOf(setting), folder) : rootOf(setting); fs.mkdirSync(d, { recursive: true }); await shell.openPath(d); return d; });
+ipcMain.handle('fs:pickRoot', async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Where should job folders go?' }); return r.canceled ? null : r.filePaths[0]; });
 
 /* ---------- updates (GitHub Releases) ---------- */
 function startUpdates(){
