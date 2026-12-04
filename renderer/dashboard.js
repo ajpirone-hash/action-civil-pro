@@ -179,7 +179,7 @@ const Dash = window.Dash = {
 
     // 1 active projects
     const actT = active.length ? `<table class="dtab"><tbody>${active.map(j => { const r = ready(j);
-      return `<tr data-oj="${E(j.id)}" class="click"><td><b>${E(tag(j))}</b> ${E(j.name)}<div class="dmeta">${j.workStart ? fd(j.workStart) + (j.workEnd ? ' – ' + fd(j.workEnd) : '') : 'Start date not set'}</div></td>
+      return `<tr data-pmj="${E(j.id)}" class="click"><td><b>${E(tag(j))}</b> ${E(j.name)}<div class="dmeta">${j.workStart ? fd(j.workStart) + (j.workEnd ? ' – ' + fd(j.workEnd) : '') : 'Start date not set'}</div></td>
         <td class="num">${money(j.bidTotal)}</td><td class="num"><span class="rb ${r.n === r.C.length ? 'ok' : r.n >= r.C.length - 2 ? 'mid' : 'no'}">${r.n}/${r.C.length} ready</span></td></tr>`; }).join('')}</tbody></table>`
       : empty('No awarded projects yet. Mark a bid Awarded and it shows here.');
     // 2 estimates
@@ -247,6 +247,7 @@ const Dash = window.Dash = {
   wire(box){
     const at = s => { const [id, i] = s.split('|'); const j = id ? Store.get(id) : null; return {j, i:+i}; };
     box.querySelectorAll('[data-oj]').forEach(b => b.onclick = e => { e.stopPropagation(); openJob(b.dataset.oj); });
+    box.querySelectorAll('[data-pmj]').forEach(b => b.onclick = () => { if(window.PM){ Dash.hide(); PM.show(b.dataset.pmj); } else openJob(b.dataset.pmj); });
     box.querySelectorAll('[data-add]').forEach(b => b.onclick = () => this.form(b.dataset.add));
     box.querySelectorAll('[data-edit]').forEach(b => b.onclick = e => { e.stopPropagation(); const [k, id, i] = b.dataset.edit.split('|'); this.form(k, id || null, i === undefined ? null : +i); });
     box.querySelectorAll('[data-emps]').forEach(b => b.onclick = () => this.employees());

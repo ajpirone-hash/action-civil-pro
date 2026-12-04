@@ -85,16 +85,17 @@ const photoStrip = (L) => L && L.length ? `<div class="pxph">${L.map(p => `<butt
 /* ---------- the card ---------- */
 const PMX = window.PMX = {
   tab: 'overview',
+  rerender(){ if(window.PM){ PM._force = true; PM.render(); } },
   card(j){
     ensure(j);
     const kids = typeof childrenOf === 'function' ? childrenOf(j.id) : [];
     const coN = j.changeOrders.length + kids.length, punchOpen = j.punch.filter(x => !x.done).length;
-    const T = [['overview','Overview'],['walks','Site walks',j.siteWalks.length],['co','Change orders',coN],['daily','Daily reports',j.daily.length],['punch','Punch list',punchOpen ? punchOpen + ' open' : j.punch.length],['hist','History',j.history.length]];
+    const T = [['overview','Overview'],['walks','Site walks',j.siteWalks.length],['co','Change orders',coN],['daily','Daily reports',j.daily.length],['punch','Punch list',punchOpen ? punchOpen + ' open' : j.punch.length],['hist','History',j.history.length],['bill','Billing']];
     const tab = this.tab;
-    return `<div class="card pxcard" id="pxCard"><h4>Project <span class="sp" style="flex:1"></span><span class="pill" style="--c:${typeof sColor === 'function' ? sColor(j.bidStatus) : '#888'}">${E(j.bidStatus)}${j.phase ? ' · ' + E(j.phase) : ''}</span></h4>
+    return `<div class="card pxcard" id="pxCard"><h4 class="pxtitle"><span class="pxid">${E((typeof jidLabel === 'function' ? jidLabel(j) : j.sv) || '')}</span> ${E(j.name)} <span class="sp" style="flex:1"></span><button class="btn sm" id="pxOpenJob">Open job</button><span class="pill" style="--c:${typeof sColor === 'function' ? sColor(j.bidStatus) : '#888'}">${E(j.bidStatus)}${j.phase ? ' · ' + E(j.phase) : ''}</span></h4>
       ${this.head(j)}
       <div class="tabs pxtabs">${T.map(([k, l, n]) => `<button class="tab ${k === tab ? 'on' : ''}" data-pxtab="${k}">${l}${n !== undefined && n !== 0 && n !== '' ? `<span class="n">${n}</span>` : ''}</button>`).join('')}</div>
-      <div class="pxbody">${tab === 'walks' ? this.walks(j) : tab === 'co' ? this.cos(j, kids) : tab === 'daily' ? this.dailyTab(j) : tab === 'punch' ? this.punchTab(j) : tab === 'hist' ? this.histTab(j) : this.overview(j)}</div></div>`;
+      <div class="pxbody">${tab === 'bill' ? '' : tab === 'walks' ? this.walks(j) : tab === 'co' ? this.cos(j, kids) : tab === 'daily' ? this.dailyTab(j) : tab === 'punch' ? this.punchTab(j) : tab === 'hist' ? this.histTab(j) : this.overview(j)}</div></div>`;
   },
   head(j){
     const p = j.proposal || {}, c = j.customer, kids = typeof childrenOf === 'function' ? childrenOf(j.id) : [];
@@ -161,11 +162,12 @@ const PMX = window.PMX = {
 
   wire(j){
     const c = q1('#pxCard'); if(!c) return;
-    c.querySelectorAll('[data-pxtab]').forEach(b => b.onclick = () => { this.tab = b.dataset.pxtab; renderDrawer(); });
+    c.querySelectorAll('[data-pxtab]').forEach(b => b.onclick = () => { this.tab = b.dataset.pxtab; this.rerender(); });
+    const oj = c.querySelector('#pxOpenJob'); if(oj) oj.onclick = () => openJob(j.id);
     const ph = c.querySelector('#pxPhase'); if(ph) ph.onchange = () => { j.phase = ph.value; save(); };
     c.querySelectorAll('[data-pxedit]').forEach(b => b.onclick = () => this.edit(j, b.dataset.pxedit));
     c.querySelectorAll('[data-pxadd]').forEach(b => b.onclick = () => this.add(j, b.dataset.pxadd));
-    c.querySelectorAll('[data-openjob]').forEach(b => b.onclick = () => { openId = b.dataset.openjob; renderDrawer(); });
+    c.querySelectorAll('[data-openjob]').forEach(b => b.onclick = () => openJob(b.dataset.openjob));
     const sc = c.querySelector('#pxScope'); if(sc) sc.onchange = () => { j.scopeText = sc.value; save(); };
     const nco = c.querySelector('#pxNewCO'); if(nco) nco.onclick = () => newChangeOrder(folderJob(j).id);
     c.querySelectorAll('[data-pxcontact]').forEach(b => b.onclick = () => this.contact(j, +b.dataset.pxcontact));
@@ -312,11 +314,13 @@ function record(){
 
 /* ---------- styles ---------- */
 const css = document.createElement('style'); css.textContent = `
-.db>.pxnotes{order:-3}.db>.pxcard{order:-2}
-.pxnotes{position:sticky;top:-20px;z-index:6;display:flex;gap:10px;align-items:flex-start;margin:0;padding:9px 12px;border-radius:10px;background:#fff7d6;border:1px solid #f1d27a;box-shadow:0 6px 14px -10px rgba(0,0,0,.35)}
+.pxnotes{position:sticky;top:8px;z-index:6;display:flex;gap:10px;align-items:flex-start;margin:0 0 12px;padding:9px 12px;border-radius:10px;background:#fff7d6;border:1px solid #f1d27a;box-shadow:0 6px 14px -10px rgba(0,0,0,.35)}
 [data-theme="dark"] .pxnotes,.dark .pxnotes{background:#3a3112;border-color:#6b5a1c}
 .pxnl{font:650 12px var(--font);color:#8a6100;white-space:nowrap;padding-top:6px}
 .pxnotes textarea{flex:1;min-height:30px;resize:none;border:0;background:transparent;font:inherit;font-size:14px;color:var(--ink);padding:5px 0;outline:0;line-height:1.4}
+.pxcard{margin:0 0 14px;background:var(--panel)}
+.pxtitle{font-size:18px!important;text-transform:none!important;letter-spacing:0!important;color:var(--ink)!important;font-weight:650}
+.pxid{font-size:13px;color:var(--muted);font-weight:600}
 .pxcard h4 .pill{background:none;border:1px solid var(--c);color:var(--c)}
 .pxhead{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px 14px;margin:0 0 12px}
 .pxf{display:flex;flex-direction:column;gap:2px;min-width:0;border-bottom:1px solid var(--line);padding-bottom:6px;position:relative}
@@ -370,18 +374,31 @@ document.head.appendChild(css);
 const _save = Store.save.bind(Store);
 Store.save = function(){ try{ record(); }catch(e){ console.warn('history', e); } return _save.apply(this, arguments); };
 seed();
-const _rd = renderDrawer;
-renderDrawer = function(){
-  const r = _rd.apply(this, arguments);
-  try{
-    const j = Store.get(openId); if(!j) return r;
+if(window.PM){
+  PM.ideasHTML = () => '';   // the proposal list of future tools came from the old program
+  const _jobHTML = PM.jobHTML.bind(PM), _wire = PM.wire.bind(PM), _render = PM.render.bind(PM);
+  PM.jobHTML = function(j){
     ensure(j);
-    const db = q1('#drawer .db'); if(!db) return r;
-    const keep = db.scrollTop;
-    db.insertAdjacentHTML('afterbegin', PMX.notesBar(j) + PMX.card(j));
-    PMX.wireNotes(j); PMX.wire(j);
-    db.scrollTop = keep;
-  }catch(e){ console.warn('project card', e); }
-  return r;
-};
+    const top = PMX.notesBar(j) + PMX.card(j);
+    return top + (PMX.tab === 'bill' ? _jobHTML(j) : '');
+  };
+  PM.wire = function(el){
+    const r = _wire(el);
+    const j = PM.sel && Store.get(PM.sel);
+    if(j){ PMX.wireNotes(j); PMX.wire(j); }
+    return r;
+  };
+  PM.render = function(){
+    const r = _render.apply(PM, arguments);
+    const el = q1('#pmPage');
+    if(el && document.body.classList.contains('pmon')){
+      const h = el.querySelector('.pmhead h1'), p = el.querySelector('.pmhead p');
+      if(h) h.textContent = 'Project Management';
+      if(p) p.textContent = 'Awarded projects: customer, dates, site walks, change orders, daily reports, punch lists, history and billing';
+      const e = el.querySelector('.pmmain .pmempty'); if(e) e.innerHTML = '<b>Pick a project</b>Choose an awarded job on the left.';
+    }
+    return r;
+  };
+  const nb = q1('#btnPM'); if(nb){ nb.textContent = '📐 Project Management'; nb.title = 'Customer, site walks, change orders, daily reports, punch lists, history and billing for awarded jobs'; }
+}
 })();

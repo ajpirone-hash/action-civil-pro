@@ -1,4 +1,4 @@
-// Project Management in the job window: header facts, customer & contacts, site walk with
+// Project Management page (sidebar): header facts, customer & contacts, site walk with
 // pictures saved to 04 Drawings & Photos, change orders, daily reports, punch list,
 // always-visible notes, and the automatic history. Data must survive a restart.
 //   OUT=folder node test/pm.e2e.js
@@ -23,8 +23,15 @@ const assert = (c, m) => { if(!c) throw new Error('FAIL: ' + m); };
       proposal:{est:'GC26-812', attn:'Jordan Ellis', addr:'Southside Distribution LLC\n1450 Industrial Pkwy\nAtlanta, GA 30336', scope:'Sawcut and demo the existing 40\' x 24\' concrete dock pad.\nForm and pour a new 8" 4000 psi pad with wire mesh.\nForm and pour 180 LF of 6" x 18" curb.'},
       crew:[{emp:'Mike Ross', from:s, to:e}, {emp:'Luis Ortega', from:s, to:e}]});
     Store.jobs.push(j); Store.save(); render(); return j.id; }, [root, iso(0), iso(4)]);
-  await page.evaluate(id => openJob(id), id); await page.waitForTimeout(700);
-  assert(await page.$('#pxCard'), 'project card shows');
+  // not in the job window
+  await page.evaluate(id => openJob(id), id); await page.waitForTimeout(500);
+  assert(!(await page.$('#drawer #pxCard')) && !(await page.$('#drawer #pxNotes')), 'job window has no project management card');
+  await page.evaluate(() => closeJob());
+  // the Project Management page, from the sidebar, then pick the job
+  await page.click('#btnPM'); await page.waitForTimeout(400);
+  await shot('p0-project-management-list');
+  await page.click('[data-pmjob="' + id + '"]'); await page.waitForTimeout(600);
+  assert(await page.$('#pmPage #pxCard'), 'project card shows on the Project Management page');
   assert(await page.$('#pxNotes'), 'notes bar shows');
   const cust = await page.textContent('#pxCard .pxhead');
   assert(/Southside Distribution/.test(cust) && /GC26-812/.test(cust) && /Jordan Ellis/.test(cust), 'customer and estimate # come from the proposal');
@@ -81,8 +88,10 @@ const assert = (c, m) => { if(!c) throw new Error('FAIL: ' + m); };
   await shot('p6-history', '#pxCard');
 
   // notes stay visible after scrolling to the bottom of the job window
-  await page.evaluate(() => { const d = document.querySelector('#drawer .db'); d.scrollTop = d.scrollHeight; }); await page.waitForTimeout(300);
-  const vis = await page.evaluate(() => { const r = document.querySelector('#pxNotes').getBoundingClientRect(), d = document.querySelector('#drawer .db').getBoundingClientRect(); return r.top >= d.top - 1 && r.bottom <= d.bottom && r.height > 0; });
+  await page.click('[data-pxtab="bill"]'); await page.waitForTimeout(400);
+  assert(await page.$('#pmPage [data-pmstart], #pmPage [data-pmtab]'), 'billing still there under Billing');
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await page.waitForTimeout(300);
+  const vis = await page.evaluate(() => { const r = document.querySelector('#pxNotes').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.height > 0; });
   assert(vis, 'notes visible after scrolling');
   await shot('p7-notes-stay-visible');
 
