@@ -64,6 +64,7 @@ ipcMain.handle('fs:root', (_e, setting) => rootOf(setting));
 ipcMain.handle('fs:ensure', (_e, setting, folder) => F.ensureJob(rootOf(setting), folder));
 ipcMain.handle('fs:save', (_e, setting, folder, sub, name, bytes) => F.saveNew(rootOf(setting), folder, sub, name, bytes));
 ipcMain.handle('fs:list', (_e, setting, folder) => F.listJob(rootOf(setting), folder));
+ipcMain.handle('fs:thumb', (_e, setting, p, w) => { const f = guard(setting, p); const { nativeImage } = require('electron'); const im = nativeImage.createFromPath(f); if(im.isEmpty()) return ''; const sz = im.getSize(); return (sz.width > (w || 360) ? im.resize({ width: w || 360, quality: 'good' }) : im).toDataURL(); });
 ipcMain.handle('fs:search', (_e, setting, q) => require('./search').search(rootOf(setting), q));
 ipcMain.handle('fs:open', async (_e, setting, p) => { const err = await shell.openPath(guard(setting, p)); if(err) throw new Error(err); return true; });
 ipcMain.handle('fs:show', (_e, setting, p) => { shell.showItemInFolder(guard(setting, p)); return true; });

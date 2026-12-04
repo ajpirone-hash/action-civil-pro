@@ -33,7 +33,12 @@ function ensureJob(root, folderName){
 /* writes a new file; never replaces one that is there */
 function saveNew(root, folderName, sub, fileName, bytes){
   const dir = ensureJob(root, folderName);
-  const subDir = path.join(dir, SUBFOLDERS.includes(sub) ? sub : SUBFOLDERS[0]);
+  // sub is one of the five folders, optionally with one named folder inside it ("04 Drawings & Photos/Site walk 2026-12-04")
+  const [top, ...rest] = String(sub || '').split('/');
+  const inner = clean(rest.join(' ')).replace(/^\.+/, '');
+  const subDir = path.join(dir, SUBFOLDERS.includes(top) ? top : SUBFOLDERS[0], inner);
+  if(!inside(dir, subDir) && subDir !== dir) throw new Error('Folder is outside the job folder');
+  fs.mkdirSync(subDir, { recursive: true });
   const ext = path.extname(clean(fileName)), base = clean(fileName).slice(0, clean(fileName).length - ext.length) || 'File';
   let target = path.join(subDir, base + ext), n = 2;
   while(fs.existsSync(target)) target = path.join(subDir, `${base} (${n++})${ext}`);

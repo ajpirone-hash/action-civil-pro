@@ -27,3 +27,10 @@ test('job folder gets the five civil folders, and a file is never written over',
 test('the default projects folder is under Documents', () => {
   assert.strictEqual(F.resolveRoot('Documents/Action Civil Projects', '/home/u/Documents'), path.join('/home/u/Documents', 'Action Civil Projects'));
 });
+test('photos can go in a named folder inside a job folder, never outside it', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'acpf-'));
+  const p = F.saveNew(root, 'SV1 - Job', '04 Drawings & Photos/Site walk 2026-12-04', 'IMG_1.jpg', Buffer.from('x'));
+  assert.strictEqual(path.basename(path.dirname(p)), 'Site walk 2026-12-04');
+  const q = F.saveNew(root, 'SV1 - Job', '04 Drawings & Photos/../../..', 'evil.jpg', Buffer.from('x'));
+  assert.ok(F.inside(path.join(root, 'SV1 - Job'), q));
+});

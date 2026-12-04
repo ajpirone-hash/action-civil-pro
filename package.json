@@ -1,14 +1,14 @@
 {
   "name": "action-civil-pro",
   "productName": "Action Civil PRO",
-  "version": "1.0.0-trial.7",
+  "version": "1.0.0-trial.8",
   "description": "Action Civil Department estimating and project manager (desktop)",
   "main": "main/main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.js",
-    "e2e": "node test/smoke.e2e.js && node test/dashboard.e2e.js",
+    "e2e": "node test/smoke.e2e.js && node test/dashboard.e2e.js && node test/pm.e2e.js",
     "dist": "electron-builder --win --x64"
   },
   "build": {
