@@ -440,7 +440,8 @@ header .btn#btnDash.on{background:rgba(255,255,255,.1);color:#fff}
 .dform{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px}
 .dform .f{display:flex;flex-direction:column;gap:4px}.dform .full{grid-column:1/-1}
 .dform label{font-size:12px;color:var(--muted);font-weight:600}
-.dform .fchk{justify-content:flex-end}.dform .fchk label{font-size:14px;color:var(--ink);display:flex;gap:6px;align-items:center}
+.dform .fchk{justify-content:flex-end}.dform .fchk label{font-size:14px;color:var(--ink);display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-weight:500;cursor:pointer}
+.dform .fchk input{width:18px!important;height:18px;flex:none;margin:0;padding:0;border:0;background:none;box-shadow:none;appearance:auto;-webkit-appearance:checkbox}
 .dform input,.dform select,.dform textarea,#dfEmps{background:var(--field);border:1px solid var(--line2);border-radius:var(--rs,7px);padding:8px 10px;font:inherit;font-size:14px;color:var(--ink);box-sizing:border-box}
 .dfoot{display:flex;gap:8px;margin-top:16px;align-items:center}
 #dashJobCard .ptdates{display:flex;gap:18px;align-items:center;font-size:13.5px;margin-bottom:8px;color:var(--muted)}
