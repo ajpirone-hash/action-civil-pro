@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('desktop', {
     ensure: (setting, folder) => ipcRenderer.invoke('fs:ensure', setting, folder),
     save: (setting, folder, sub, name, bytes) => ipcRenderer.invoke('fs:save', setting, folder, sub, name, bytes),
     list: (setting, folder) => ipcRenderer.invoke('fs:list', setting, folder),
+    search: (setting, q) => ipcRenderer.invoke('fs:search', setting, q),
     open: (setting, p) => ipcRenderer.invoke('fs:open', setting, p),
     show: (setting, p) => ipcRenderer.invoke('fs:show', setting, p),
     openFolder: (setting, folder) => ipcRenderer.invoke('fs:openFolder', setting, folder),

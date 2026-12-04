@@ -275,7 +275,7 @@ const Proposal = {
         <div class="f"><label>Greeting</label><input data-pp="greeting" value="${v('greeting')}" placeholder="Mr. Smith,"></div>
         <div class="f wide"><label>Company and address (one line each)</label><textarea data-pp="addr" rows="3">${v('addr')}</textarea></div>
         <div class="f wide"><label>RE:</label><input data-pp="re" value="${v('re')}"></div>
-        <div class="f wide"><label>This proposal is to… (finishes the opening sentence)</label><input data-pp="summary" value="${v('summary')}" placeholder="demo and replace all the ceiling tile and grid in the Conti Mix Room"></div>
+        <div class="f wide"><label>This proposal is to… (finishes the opening sentence)</label><input data-pp="summary" value="${v('summary')}" placeholder="demo and replace all the ceiling tile and grid in the mixing room"></div>
         <div class="f wide"><label>Scope of Work (one item per line)</label><textarea data-pp="scope" rows="8">${v('scope')}</textarea></div>
         <div class="f wide"><label>Clarifications (one per line; the pricing / terms line is added last)</label><textarea data-pp="clar" rows="4">${v('clar')}</textarea></div>
         <div class="f"><label>Total cost</label><input data-pp="total" type="number" step="any" value="${v('total')}"></div>
