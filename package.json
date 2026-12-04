@@ -1,7 +1,7 @@
 {
   "name": "action-civil-pro",
   "productName": "Action Civil PRO",
-  "version": "1.0.0-trial.3",
+  "version": "1.0.0-trial.4",
   "description": "Action Civil Department estimating and project manager (desktop)",
   "main": "main/main.js",
   "private": true,

@@ -448,7 +448,7 @@ const CivilRecap = {
       if(b.takeoffHrs){ const r = rateFor('Labor', j); add('LST', b.takeoffHrs, r.st, ins, r.hw); }
       const ROW = {SST:18, LST:20, SOT:32, LOT:33};
       for(const [k, G] of Object.entries(groups)){ if(!G.h) continue; const r = ROW[k];
-        put('RECAP','C'+r, Math.round(G.h*1000)/1000); put('RECAP','D'+r, G.e/G.h); put('RECAP','F'+r, G.e ? G.ti/G.e : 0); put('RECAP','H'+r, G.fb/G.h); }
+        put('RECAP','C'+r, Math.round(G.h*1000)/1000); put('RECAP','D'+r, Math.round(G.e/G.h*10000)/10000); put('RECAP','F'+r, G.e ? G.ti/G.e : 0); put('RECAP','H'+r, G.fb/G.h); }
       // expenses
       const used = new Set();
       j.estOther.forEach(o=>{ let r = +Object.keys(this.EXP_ROWS).find(k=>this.EXP_ROWS[k]===o.desc && !used.has(+k));
@@ -469,7 +469,9 @@ const CivilRecap = {
       const sst = ents.find(x=>x.name==='xl/sharedStrings.xml');
       XLCalc.run(sheets, sst ? await Zip.text(sst) : '');
       const recapTotal = this.num('RECAP','K77');
-      for(const nm of Object.keys(X)){ await Zip.setText(map[nm], XLCalc.write ? XLCalc.write(nm, X[nm]) : X[nm]); }
+      // XLCalc.write gives back null when no saved value changed: then the sheet goes in as we filled it
+      for(const nm of Object.keys(X)){ const w = XLCalc.write(nm, X[nm]); await Zip.setText(map[nm], typeof w==='string' && w ? w : X[nm]); }
+      for(const e of ents) if(/\.(xml|rels)$/.test(e.name)){ const t = (await Zip.text(e)).trimStart(); if(!t.startsWith('<')) throw new Error('Part ' + e.name + ' came out empty'); }
       // make Excel recalculate when it opens the file
       const wbE = ents.find(x=>x.name==='xl/workbook.xml'); let wb = await Zip.text(wbE);
       wb = /<calcPr\b/.test(wb) ? wb.replace(/<calcPr\b([^>]*?)\/?>/, (m0, a)=>`<calcPr${a.replace(/\s*fullCalcOnLoad="[^"]*"/,'')} fullCalcOnLoad="1"/>`) : wb.replace('</workbook>', '<calcPr fullCalcOnLoad="1"/></workbook>');
@@ -556,6 +558,9 @@ if(JobFiles.on()){
     _rdCivil.apply(this, arguments);
     const j = Store.get(openId); if(!j) return;
     const bf = document.getElementById('bfCard'); if(bf) bf.remove();          // plumbing buyout tools are not part of the civil program
+    const D = document.getElementById('drawer');
+    D.querySelectorAll('.card > h4').forEach(h=>{ const c = h.parentElement; if(/material quotes/i.test(h.textContent) && !c.querySelector('.tabs.jt')) c.remove(); });
+    D.querySelectorAll('#qTab').forEach(q=>{ const c = q.closest('.card'); if(!c || c.id==='civFiles') return; if(c.querySelector('.tabs.jt')) q.remove(); else c.remove(); });
     JobFiles.wire(j);
   };
 }

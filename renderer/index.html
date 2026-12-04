@@ -5136,7 +5136,7 @@ const kb = n => !+n ? '' : n >= 1048576 ? (n/1048576).toFixed(1)+' MB' : Math.ma
 function quotesTab(j){
   const L = (j.quotePdfs||[]).slice().sort((a,b)=>String(b.at).localeCompare(String(a.at)));
   const on = QuotePdfs.avail(), top = folderJob(j), done = !!top.completedDate;
-  if(!on) return `<div class="note">Quote PDFs are saved online, so they show up in the online app: <a href="https://ajpirone-hash.github.io/action-project-pro/" target="_blank" rel="noopener">Action Project PRO online</a>.</div>`;
+  if(!on) return `<div class="note">Supplier quotes go in the job's Files card, in the 02 Purchasing folder.</div>`;
   const rows = L.map(e=>{
     const sub = [e.supplier, e.docNo ? '#'+e.docNo : '', e.docType, e.total ? money(e.total,2) : '', 'added '+fdate(String(e.at).slice(0,10))+(e.by?' by '+Cloud.nameOf(e.by):''), kb(e.size)].filter(Boolean);
     return `<div class="qrow"><span class="qic">📄</span><div class="qmain"><a href="${esc(e.url||'#')}" target="_blank" rel="noopener" data-qopen="${esc(e.id)}">${esc(e.name)}</a><div class="qsub">${sub.map(esc).join(' · ')}</div></div>
